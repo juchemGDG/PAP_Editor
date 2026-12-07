@@ -337,6 +337,25 @@ body {
   white-space: nowrap;
 }
 
+.ctx-heading {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+  padding: 6px 12px 4px;
+}
+
+.ctx-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 10px;
+  vertical-align: -2px;
+  border: 1.5px solid #111;
+  border-radius: 3px;
+}
+
 .ctx-item:hover  { background: #eff6ff; }
 .ctx-item:active { background: #dbeafe; }
 .ctx-item.danger { color: #b91c1c; }

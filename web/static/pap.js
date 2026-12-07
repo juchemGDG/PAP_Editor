@@ -16,13 +16,13 @@ const TEXT_COLOR     = '#111111';
 const NODE_STYLE = {
   'Start':          ['#b3b3b3', NODE_BORDER],
   'Stop':           ['#b3b3b3', NODE_BORDER],
-  'Funktion':       ['#ec4f71', NODE_BORDER],
-  'Anweisung':      ['#ec4f71', NODE_BORDER],
-  'Verzweigung':   ['#5ecf87', NODE_BORDER],
+  'Funktion':       ['#c4606e', NODE_BORDER],
+  'Anweisung':      ['#c4606e', NODE_BORDER],
+  'Verzweigung':   ['#b9e0c4', NODE_BORDER],
   'Verzweigung zu': ['#ffffff', NODE_BORDER],
-  'Schleife':       ['#fdcb4a', NODE_BORDER],
-  'Schleife zu':    ['#fdcb4a', NODE_BORDER],
-  'Infofluss':      ['#bfdbfe', NODE_BORDER],
+  'Schleife':       ['#eed79a', NODE_BORDER],
+  'Schleife zu':    ['#eed79a', NODE_BORDER],
+  'Infofluss':      ['#c7d7ee', NODE_BORDER],
 };
 const DEFAULT_STYLE = ['#ffffff', NODE_BORDER];
 
@@ -105,6 +105,7 @@ let panY = 0;
 let dragState    = null;   // { type, … }
 let connSrc      = null;   // { nodeId, port }
 let tempTarget   = null;   // [wx, wy] – Endpunkt des Temp-Pfeils
+let pendingConn  = null;   // { nodeId, port, target } – Pfeil ins Leere, Blockauswahl offen
 let dragSnap     = null;
 let dragMoved    = false;
 let lastBend     = null;   // zuletzt per Klick gesetzter Knickpunkt (für Doppelklick-Korrektur)
@@ -564,17 +565,20 @@ function arrowHead(c, x1,y1,x2,y2, color) {
 }
 
 function drawTempArrow(c) {
-  if (!connSrc || !tempTarget) return;
-  const src = nodes[connSrc.nodeId]; if (!src) return;
-  const start = ports(src)[connSrc.port];
+  // Während die Blockauswahl offen ist, bleibt der Pfeil ins Leere stehen.
+  const cs  = connSrc || pendingConn;
+  const tgt = connSrc ? tempTarget : (pendingConn && pendingConn.target);
+  if (!cs || !tgt) return;
+  const src = nodes[cs.nodeId]; if (!src) return;
+  const start = ports(src)[cs.port];
   // Über einem möglichen Ziel schon am späteren Anschluss andocken
-  let end = tempTarget, tgtPort = 'top';
-  const tid = hitNode(tempTarget[0], tempTarget[1]);
+  let end = tgt, tgtPort = 'top';
+  const tid = hitNode(tgt[0], tgt[1]);
   if (tid !== null && tid !== src.id) {
-    tgtPort = bestTgtPort(src, connSrc.port, nodes[tid], tempTarget[0], tempTarget[1]);
+    tgtPort = bestTgtPort(src, cs.port, nodes[tid], tgt[0], tgt[1]);
     end = ports(nodes[tid])[tgtPort];
   }
-  const route = orthoPts(start, connSrc.port,
+  const route = orthoPts(start, cs.port,
                          approachPoints(start, [], end, tgtPort), end, tgtPort);
   c.strokeStyle = '#7c3aed'; c.fillStyle = '#7c3aed';
   c.lineWidth = 2; c.setLineDash([4,4]);
@@ -2233,6 +2237,8 @@ function pointerUp(clientX, clientY) {
           ? 'Ein Infofluss-Block wird nur mit dem Start-Block verbunden (Pfeil vom Infofluss nach rechts zum Start).'
           : 'Diese Verbindung würde die Flussrichtung verletzen oder einen Zyklus erzeugen.');
       }
+    } else if (tgtId === null) {
+      offerNewBlock(srcId, srcPort, wx, wy, clientX, clientY);
     }
     connSrc=null; tempTarget=null;
   }
@@ -2329,25 +2335,97 @@ function rightClick(wx,wy,clientX,clientY) {
   if (aid !== null) insertBend(aid,wx,wy);
 }
 
+// ── Pfeil ins Leere: neuen Block direkt anhängen ────────────
+const NEW_BLOCK_MIN_DRAG = 24;   // kürzere Züge gelten als Fehlklick
+
+/** Blöcke, die man an einen Pfeil ins Leere hängen kann (kein Start, kein Infofluss). */
+function appendableTypes() {
+  return NODE_TYPES.filter(t => t.label !== 'Start' && t.label !== INFO_LABEL);
+}
+
+/**
+ * Der Verbinder wurde auf freier Fläche losgelassen: Blockauswahl öffnen und
+ * den gewählten Block dort anlegen, wo der Pfeil endet.
+ */
+function offerNewBlock(srcId, srcPort, wx, wy, clientX, clientY) {
+  const src = nodes[srcId];
+  if (!src || isInfo(src) || srcPort === 'top') return;
+  const [px, py] = ports(src)[srcPort];
+  if (Math.hypot(wx - px, wy - py) < NEW_BLOCK_MIN_DRAG) return;
+
+  pendingConn = { nodeId: srcId, port: srcPort, target: [wx, wy] };
+  const items = appendableTypes().map(t => ({
+    label: t.label,
+    swatch: (NODE_STYLE[t.label] || DEFAULT_STYLE)[0],
+    action: () => appendBlock(srcId, srcPort, t, wx, wy),
+  }));
+  showCtxMenu(clientX, clientY, [{ heading: 'Neuer Block' }, ...items],
+              () => { pendingConn = null; redraw(); });
+  redraw();
+}
+
+function appendBlock(srcId, srcPort, type, wx, wy) {
+  const src = nodes[srcId]; if (!src) return;
+  // Nach unten gezogen und kaum seitlich versetzt: genau unter die Quelle setzen
+  let x = wx;
+  if (srcPort === 'bottom' && Math.abs(wx - src.x) < src.width / 2) x = src.x;
+  pushUndo();
+  const n = addNode(type.label, type.kind, type.label, x, wy, type.rel);
+  // Der Pfeil endet oben am neuen Block; der Block selbst zählt bei der
+  // Platzsuche nicht als Hindernis.
+  delete nodes[n.id];
+  const [fx, fy] = freeSpot(x, wy + n.height / 2, n.width, n.height);
+  n.x = fx; n.y = fy;
+  nodes[n.id] = n;
+  if (!addArrow(srcId, srcPort, n.id, 'top')) {
+    removeNode(n.id); undoStack.pop(); redraw();
+    showModal('Verbindung abgelehnt',
+      'Diese Verbindung würde die Flussrichtung verletzen oder einen Zyklus erzeugen.');
+    return;
+  }
+  selNodes = new Set([n.id]); selArrow = null;
+  redraw();
+}
+
 // ── Kontextmenü ─────────────────────────────────────────────
 let ctxMenuEl = null;
+let ctxMenuOnClose = null;
 
 function closeCtxMenu() {
   if (ctxMenuEl) { ctxMenuEl.remove(); ctxMenuEl = null; }
+  const fn = ctxMenuOnClose; ctxMenuOnClose = null;
+  if (fn) fn();
 }
 
-/** Kleines Menü an der Zeigerposition; items = [{label, action, danger}]. */
-function showCtxMenu(clientX, clientY, items) {
+/**
+ * Kleines Menü an der Zeigerposition; items = [{label, action, danger, swatch}]
+ * oder {heading}. onClose läuft beim Schließen, auch nach einer Auswahl.
+ */
+function showCtxMenu(clientX, clientY, items, onClose) {
   closeCtxMenu();
   const box = document.createElement('div');
   box.id = 'ctx-menu';
   for (const it of items) {
+    if (it.heading) {
+      const h = document.createElement('div');
+      h.className = 'ctx-heading';
+      h.textContent = it.heading;
+      box.appendChild(h);
+      continue;
+    }
     const b = document.createElement('button');
     b.className = 'ctx-item' + (it.danger ? ' danger' : '');
-    b.textContent = it.label;
+    if (it.swatch) {
+      const s = document.createElement('span');
+      s.className = 'ctx-swatch';
+      s.style.background = it.swatch;
+      b.appendChild(s);
+    }
+    b.appendChild(document.createTextNode(it.label));
     b.addEventListener('click', ev => { ev.preventDefault(); closeCtxMenu(); it.action(); });
     box.appendChild(b);
   }
+  ctxMenuOnClose = onClose || null;
   document.body.appendChild(box);
   // Menü in den sichtbaren Bereich schieben
   const x = Math.max(4, Math.min(clientX, window.innerWidth  - box.offsetWidth  - 4));

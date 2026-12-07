@@ -49,13 +49,13 @@ STATUS_BG = "#e2e8f0"
 NODE_STYLE = {
     "Start":          ("#b3b3b3", NODE_BORDER),
     "Stop":           ("#b3b3b3", NODE_BORDER),
-    "Funktion":       ("#ec4f71", NODE_BORDER),
-    "Anweisung":      ("#ec4f71", NODE_BORDER),
-    "Verzweigung":   ("#5ecf87", NODE_BORDER),
+    "Funktion":       ("#c4606e", NODE_BORDER),
+    "Anweisung":      ("#c4606e", NODE_BORDER),
+    "Verzweigung":   ("#b9e0c4", NODE_BORDER),
     "Verzweigung zu": ("#ffffff", NODE_BORDER),
-    "Schleife":       ("#fdcb4a", NODE_BORDER),
-    "Schleife zu":    ("#fdcb4a", NODE_BORDER),
-    "Infofluss":      ("#bfdbfe", NODE_BORDER),
+    "Schleife":       ("#eed79a", NODE_BORDER),
+    "Schleife zu":    ("#eed79a", NODE_BORDER),
+    "Infofluss":      ("#c7d7ee", NODE_BORDER),
 }
 DEFAULT_STYLE = ("#ffffff", NODE_BORDER)
 
@@ -88,6 +88,9 @@ NODE_TYPES = [
 # Informationsfluss-Blockdiagramm (IBD), das im IBD-Editor (Browser) bearbeitet
 # wird. Nicht Teil des Ablaufs – die Plausibilitaetspruefung ignoriert ihn.
 INFO_LABEL = "Infofluss"
+
+# Kuerzere Zuege vom Verbinder ins Leere gelten als Fehlklick (keine Blockauswahl)
+NEW_BLOCK_MIN_DRAG = 24
 IBD_ORIGIN = "https://ibd.mint-checker.de"
 IBD_URL = IBD_ORIGIN + "/?embed=1"
 
@@ -1157,6 +1160,8 @@ HELP_TEXT: List[Tuple[str, str]] = [
            "markieren und „Breite angleichen“ bzw. ⌘/Strg+B. Automatische Breite: ⌘/Strg+Shift+B."),
     ("h", "Pfeile"),
     ("li", "Pfeil zeichnen: an einem blauen Anschlusspunkt anfassen und auf den Zielblock ziehen."),
+    ("li", "Neuer Block am Pfeil: den Pfeil auf eine freie Stelle ziehen und loslassen – im Menü den Baustein "
+           "wählen, er wird dort angelegt und gleich verbunden."),
     ("li", "Verzweigung schließen: Der rechte Zweig mündet von rechts in „Verzweigung zu“ – auch ein leerer Zweig "
            "direkt aus der Raute. Beim Loslassen auf dem rechten bzw. oberen Anschlusspunkt wird genau dieser verwendet."),
     ("li", "Knickpunkt: markierten Pfeil noch einmal anklicken setzt einen Knick, Ziehen verschiebt ihn, "
@@ -1438,6 +1443,9 @@ class PapEditor(tk.Tk):
         self.connection_source: Optional[Tuple[int, str]] = None
         self.temp_arrow_id: Optional[int] = None
         self.temp_arrow_target: Optional[Tuple[float, float]] = None
+        # Pfeil ins Leere, waehrend die Blockauswahl offen ist: (Quelle, Port, Spitze)
+        self.pending_connection: Optional[Tuple[int, str, Tuple[float, float]]] = None
+        self._swatch_cache: Dict[str, tk.PhotoImage] = {}
         self.palette_drag_kind: Optional[Tuple[str, str, str]] = None
         self.palette_preview_id: Optional[int] = None
         self.palette_preview_label_id: Optional[int] = None
@@ -1914,19 +1922,24 @@ class PapEditor(tk.Tk):
                                     fill="#ffffff", outline=ACCENT, width=2)
 
     def _draw_temp_arrow(self) -> None:
-        if not self.connection_source or not self.temp_arrow_target:
+        # Waehrend die Blockauswahl offen ist, bleibt der Pfeil ins Leere stehen.
+        if self.connection_source and self.temp_arrow_target:
+            source_id, source_port = self.connection_source
+            tip = self.temp_arrow_target
+        elif self.pending_connection:
+            source_id, source_port, tip = self.pending_connection
+        else:
             return
-        source_id, source_port = self.connection_source
         source = self.nodes.get(source_id)
         if not source:
             return
         start = source.ports()[source_port]
         # Ueber einem moeglichen Ziel schon am spaeteren Anschluss andocken
-        end, target_port = self.temp_arrow_target, "top"
-        target_id = self._hit_test_node(*self.temp_arrow_target)
+        end, target_port = tip, "top"
+        target_id = self._hit_test_node(*tip)
         if target_id and target_id != source_id:
             target = self.nodes[target_id]
-            target_port = self._best_target_port(source_port, source, target, *self.temp_arrow_target)
+            target_port = self._best_target_port(source_port, source, target, *tip)
             end = target.ports()[target_port]
         points = approach_points(start, [], end, target_port)
         route = orthogonal_points(start, source_port, points, end, target_port)
@@ -2343,6 +2356,86 @@ class PapEditor(tk.Tk):
             self.temp_arrow_id = None
             self.temp_arrow_target = None
             self._redraw()
+            if not target_id:
+                self._offer_new_block(source_id, source_port, x, y, event)
+
+    # ---- Pfeil ins Leere: neuen Block direkt anhaengen -------------------
+    def _offer_new_block(self, source_id: int, source_port: str, x: float, y: float, event: tk.Event) -> None:
+        """Der Verbinder wurde auf freier Flaeche losgelassen: Blockauswahl
+        oeffnen und den gewaehlten Block dort anlegen, wo der Pfeil endet."""
+        source = self.nodes.get(source_id)
+        if not source or is_info(source) or source_port == "top":
+            return
+        px, py = source.ports()[source_port]
+        if math.hypot(x - px, y - py) < NEW_BLOCK_MIN_DRAG:
+            return
+
+        self.pending_connection = (source_id, source_port, (x, y))
+        self._redraw()
+
+        def clear_pending(_event=None) -> None:
+            if self.pending_connection is not None:
+                self.pending_connection = None
+                self._redraw()
+
+        if getattr(self, "_context_menu", None) is not None:
+            self._context_menu.destroy()
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="Neuer Block", state="disabled")
+        menu.add_separator()
+        for label, kind, image_rel in NODE_TYPES:
+            if label in ("Start", INFO_LABEL):
+                continue
+            menu.add_command(
+                label=label, image=self._block_swatch(label), compound="left",
+                command=lambda l=label, k=kind, r=image_rel: self._append_block(source_id, source_port, l, k, r, x, y))
+        self._context_menu = menu
+        # Unter X11 kehrt tk_popup sofort zurueck; dort raeumt <Unmap> auf.
+        menu.bind("<Unmap>", clear_pending)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        if self.tk.call("tk", "windowingsystem") != "x11":
+            # macOS/Windows: tk_popup blockiert, bis das Menue zu ist
+            self.after_idle(clear_pending)
+
+    def _block_swatch(self, label: str) -> tk.PhotoImage:
+        """Kleines Farbfeld eines Blocktyps fuer die Blockauswahl (zwischengespeichert)."""
+        cache = self._swatch_cache
+        if label not in cache:
+            fill, border = NODE_STYLE.get(label, DEFAULT_STYLE)
+            img = tk.PhotoImage(width=14, height=14)
+            img.put(border, to=(0, 0, 14, 14))
+            img.put(fill, to=(2, 2, 12, 12))
+            cache[label] = img
+        return cache[label]
+
+    def _append_block(self, source_id: int, source_port: str, label: str, kind: str, image_rel: str, x: float, y: float) -> None:
+        self.pending_connection = None
+        source = self.nodes.get(source_id)
+        if not source:
+            self._redraw()
+            return
+        # Nach unten gezogen und kaum seitlich versetzt: genau unter die Quelle setzen
+        if source_port == "bottom" and abs(x - source.x) < source.width / 2:
+            x = source.x
+        self._push_undo()
+        node = self.add_node(label, kind, label, x, y, image_rel=image_rel)
+        # Der Pfeil endet oben am neuen Block; der Block selbst zaehlt bei der
+        # Platzsuche nicht als Hindernis.
+        del self.nodes[node.id]
+        node.x, node.y = self._find_free_spot(x, y + node.height / 2, node.width, node.height)
+        self.nodes[node.id] = node
+        if self.add_arrow_between(source_id, source_port, node.id, "top") is None:
+            self._remove_node(node.id)
+            self.undo_stack.pop()
+            self._redraw()
+            messagebox.showwarning("Verbindung abgelehnt", "Diese Verbindung würde die Flussrichtung verletzen oder einen Zyklus erzeugen.")
+            return
+        self.selected_node_ids = {node.id}
+        self.selected_arrow_id = None
+        self._redraw()
 
     # ---- Funktionen als Unter-PAP (Drill-in im selben Editor) ----------
     def _update_context_ui(self) -> None:

@@ -17,6 +17,8 @@ Ein kleines Tkinter-Applet zum schnellen Erstellen von Programmablaufplaenen.
   behaelt seine Form
 - Pfeile per Maus zwischen Symbolen ziehen, auch als Ruecksprung zu einem
   weiter oben liegenden Block (der Pfeil muendet dann immer von oben ein)
+- Pfeil ins Leere ziehen: beim Loslassen auf freier Flaeche erscheint eine
+  Blockauswahl; der gewaehlte Baustein wird dort angelegt und direkt verbunden
 - Verzweigung schliessen: der rechte Zweig muendet von rechts in "Verzweigung zu"
   – auch ein leerer Zweig direkt aus der Raute. Wird der Pfeil auf dem rechten
   bzw. oberen Anschlusspunkt losgelassen, wird genau dieser verwendet; die
