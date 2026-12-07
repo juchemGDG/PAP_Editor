@@ -5,7 +5,7 @@
 
 [Setup]
 AppName=PAP Editor
-AppVersion=1.4.4
+AppVersion=1.4.5
 AppPublisher=GDG Stuttgart
 DefaultDirName={autopf}\PAP Editor
 DefaultGroupName=PAP Editor

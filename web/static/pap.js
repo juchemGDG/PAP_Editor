@@ -16,9 +16,9 @@ const TEXT_COLOR     = '#111111';
 const NODE_STYLE = {
   'Start':          ['#b3b3b3', NODE_BORDER],
   'Stop':           ['#b3b3b3', NODE_BORDER],
-  'Funktion':       ['#c4606e', NODE_BORDER],
-  'Anweisung':      ['#c4606e', NODE_BORDER],
-  'Verzweigung':   ['#b9e0c4', NODE_BORDER],
+  'Funktion':       ['#d9848f', NODE_BORDER],
+  'Anweisung':      ['#d9848f', NODE_BORDER],
+  'Verzweigung':   ['#c8ead0', NODE_BORDER],
   'Verzweigung zu': ['#ffffff', NODE_BORDER],
   'Schleife':       ['#eed79a', NODE_BORDER],
   'Schleife zu':    ['#eed79a', NODE_BORDER],
